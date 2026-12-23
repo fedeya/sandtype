@@ -1,0 +1,191 @@
+namespace sandtype
+
+// Time in milliseconds. The host subtracts time spent in menus.
+priv const BEAT: f64 = 400.0
+priv const WINDOW: f64 = 105.0
+priv const WON: u32 = 1
+priv const CAUGHT: u32 = 2
+priv const TIMEOUT: u32 = 3
+
+@export("st_beat")
+pub fn beat() -> f64 { BEAT }
+
+@export("st_window")
+pub fn window() -> f64 { WINDOW }
+
+@repr(C)
+pub struct Run {
+    limit: f64
+    goal: f64
+    time: f64 = 0.0
+    score: f64 = 0.0
+    attempts: f64 = 0.0
+    typed: f64 = 0.0
+    danger: f64 = 0.0
+    misses: f64 = 0.0
+    last_key: f64 = -1.0
+    last_beat: f64 = -1.0
+    gaps: [f64; 6] = [0.0; 6]
+    count: u64 = 0
+    outcome: u32 = 0
+    calling: bool
+    shedding: bool = false
+    history: History = History {}
+}
+
+@export("st_run_size")
+pub fn run_size() -> u32 { std.mem.size_of<Run>().to_u32() }
+
+@export("st_start")
+pub fn start(mut r: Run, calling: u32, seconds: f64) {
+    let goal = if calling == 0 { seconds * 2.0 } else { std.f64.round(seconds * 5.0 / 3.0) }
+    r = Run { limit: seconds * 1000.0, goal, calling: calling != 0 }
+}
+
+@export("st_outcome")
+pub fn outcome(r: Run) -> u32 { r.outcome }
+
+@export("st_shedding")
+pub fn shedding(r: Run) -> u32 { if r.shedding { 1 } else { 0 } }
+
+@export("st_remaining")
+pub fn remaining(r: Run) -> f64 { std.f64.ceil((r.limit - r.time) / 1000.0) }
+
+@export("st_accuracy")
+pub fn accuracy(r: Run) -> f64 {
+    if r.attempts == 0.0 { return 100.0 }
+    std.f64.round(100.0 * r.typed / r.attempts)
+}
+
+@export("st_wpm")
+pub fn wpm(r: Run) -> f64 { std.f64.round(12000.0 * r.typed / max(1000.0, r.time)) }
+
+@export("st_threat")
+pub fn threat(r: Run) -> f64 {
+    if r.calling { r.score / r.goal } else { r.danger / 100.0 }
+}
+
+@export("st_pulse")
+pub fn pulse(r: Run) -> f64 {
+    let phase = r.time / BEAT
+    max(0.0, 1.0 - std.f64.abs(phase - std.f64.round(phase)) * BEAT / WINDOW)
+}
+
+@export("st_reaction")
+pub fn reaction(r: Run) -> u32 {
+    if r.calling { return if r.score > 0.0 { SUMMON } else { CALM } }
+    if r.danger == 0.0 { return CALM }
+    if r.outcome == CAUGHT { return HUNT }
+    let quiet = r.time - r.last_key
+    if quiet >= 840.0 || r.shedding { return WITHDRAW }
+    if quiet >= 440.0 { return LISTEN }
+    if r.misses >= 2.0 || r.danger >= 65.0 { HUNT } else { PROBE }
+}
+
+@export("st_tick")
+pub fn tick(mut r: Run, elapsed: f64) {
+    if r.outcome != 0 { return }
+    let now = min(r.limit, max(r.time, elapsed))
+    if r.last_key >= 0.0 && !r.calling {
+        let quiet = max(0.0, now - max(r.time, r.last_key + 480.0))
+        r.danger = max(0.0, r.danger - quiet * 0.047)
+    }
+    r.time = now
+    if now >= r.limit { r.outcome = TIMEOUT }
+}
+
+// The last five intervals detect a steady beat. Six detect three
+// repetitions of a short/long pair, even when the variance is high.
+priv fn trace(mut r: Run, gap: f64) {
+    if r.count == 6 {
+        for i in 0..5 { r.gaps[i] = r.gaps[i + 1] }
+    } else { r.count += 1 }
+    r.gaps[r.count - 1] = gap
+    if r.count < 4 { return }
+    let first = if r.count == 6 { 1u64 } else { 0u64 }
+    let n = (r.count - first).to_f64()
+    let mean = 0.0
+    for i in first..r.count { mean += r.gaps[i] }
+    mean /= n
+    let variance = 0.0
+    let repeating = r.count == 6
+    for i in first..r.count {
+        let d = r.gaps[i] - mean
+        variance += d * d
+        if i >= 2 && std.f64.abs(r.gaps[i] - r.gaps[i - 2]) > max(18.0, r.gaps[i] * 0.16) {
+            repeating = false
+        }
+    }
+    let variation = std.f64.sqrt(variance / n) / max(1.0, mean)
+    let change = if variation < 0.16 { 13.0 } else if repeating { 11.0 }
+        else if variation < 0.27 { 8.0 } else if variation < 0.34 { 2.0 } else { -6.0 }
+    r.danger = clamp(r.danger + change, 0.0, 100.0)
+}
+
+// 0 ignored, 1 accepted, 2 stumble, 3 on beat, 4 extra, 5 early, 6 late.
+@export("st_press")
+pub fn press(mut r: Run, elapsed: f64, actual: u32, expected: u32) -> u32 {
+    tick(mut r, elapsed)
+    if r.outcome != 0 { return 0 }
+    let correct = actual == expected
+    r.attempts += 1.0
+    if correct { r.typed += 1.0 }
+    let gap = if r.last_key < 0.0 { 1000.0 } else { r.time - r.last_key }
+    let verdict = if correct { 1u32 } else { 2u32 }
+    if !r.calling {
+        let before = r.danger
+        r.misses = if correct { 0.0 } else if gap >= 840.0 { 1.0 } else { r.misses + 1.0 }
+        if r.last_key >= 0.0 { trace(mut r, gap) }
+        if !correct { r.danger = min(100.0, r.danger + 20.0) }
+        r.shedding = correct && r.danger < before
+        if r.danger >= 100.0 { r.outcome = CAUGHT }
+    } else {
+        let target = std.f64.round(r.time / BEAT)
+        let drift = r.time - target * BEAT
+        if correct && target > r.last_beat && std.f64.abs(drift) <= WINDOW && gap >= 180.0 {
+            r.last_beat = target
+            verdict = 3
+        } else if gap < 180.0 || target == r.last_beat { verdict = 4 }
+        else if drift < 0.0 { verdict = 5 }
+        else { verdict = 6 }
+    }
+    r.last_key = r.time
+    if (verdict == 1 || verdict == 3) && r.outcome == 0 { r.score += 1.0 }
+    record(mut r.history, r.time, r.danger, verdict == 1 || verdict == 3)
+    if r.score == r.goal { r.outcome = WON }
+    verdict
+}
+
+// The host supplies a seed and maps the indices back to localized words.
+// Each of the four rounds is a permutation without replacement.
+@export("st_words")
+pub fn words(mut order: [u32], count: u32, first: u32, seed: u32) -> u32 {
+    let n = count.to_u64()
+    let intro = if first == 0 { 0u64 } else if n < 16 { n } else { 16u64 }
+    let length = intro + 4 * (n - intro)
+    if order.len() < length { return 0 }
+    for i in 0..intro { order[i] = i.to_u32() }
+    let rng = std.rand.seeded(seed.to_u64())
+    for round in 0..4 {
+        let start = intro + round * (n - intro)
+        for i in 0..(n - intro) { order[start + i] = (intro + i).to_u32() }
+        rng.shuffle(mut order[start..(start + n - intro)])
+    }
+    length.to_u32()
+}
+
+@repr(C) @derive(Copy)
+pub struct Click { next: f64, delay: f64, accent: f64 }
+
+// The audio host polls this once per frame. Skip stale beats on resume.
+@export("st_click")
+pub fn click(mut out: Click, time: f64, next: f64) {
+    let index = max(next, std.f64.ceil((time - 60.0) / BEAT))
+    let wait = index * BEAT - time
+    if wait > 115.0 {
+        out = Click { next: index, delay: -1.0, accent: 0.0 }
+        return
+    }
+    let accent = if index.to_u64() % 4 == 0 { 1.0 } else { 0.0 }
+    out = Click { next: index + 1.0, delay: max(0.0, wait / 1000.0), accent }
+}

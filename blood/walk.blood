@@ -1,0 +1,175 @@
+namespace sandtype
+
+@repr(C) @derive(Copy)
+pub struct Gait {
+    drag: f64 = 0.0
+    quick: f64 = 0.0
+    rest: f64 = 0.0
+    stride: f64 = 1.0
+    weight: f64 = 1.0
+    duration: f64 = 205.0
+}
+
+@export("st_gait")
+pub fn gait(mut g: Gait, gap: f64, space: u32) {
+    let quick = 1.0 - smooth(95.0, 245.0, gap)
+    let rest = smooth(490.0, 840.0, gap)
+    let drag = if space != 0 { 1.0 } else { 0.77 * smooth(170.0, 450.0, gap) * (1.0 - rest) }
+    g = Gait {
+        drag, quick, rest
+        stride: 1.0 - 0.36 * quick + 0.29 * drag - 0.12 * rest
+        weight: 1.0 - 0.33 * quick - 0.22 * rest - 0.12 * drag
+        duration: 185.0 - 79.0 * quick + 116.0 * drag + 38.0 * rest
+    }
+}
+
+@repr(C)
+pub struct Step {
+    x: f64 = 0.0
+    y: f64 = 0.42
+    stamp: f64 = 0.0
+    strength: f64 = 0.0
+    index: f64 = 0.0
+    stride: f64 = 0.0
+    distance: f64 = 0.0
+    duration: f64 = 205.0
+    pan: f64 = 0.0
+    side: f64 = -1.0
+    sliding: f64 = 0.0
+    gait: Gait = Gait {}
+}
+
+@export("st_keyboard")
+pub fn keyboard(mut s: Step, key: u32) {
+    // Each column is one key. The last home-row column is ñ (U+00F1).
+    let rows = ["qwertyuiop", "asdfghjkl~", "zxcvbnm"]
+    let offset = [0.0f64, 0.22f64, 0.06f64]
+    s.x = 0.0
+    s.y = 0.42
+    for row in 0..3 {
+        let keys = rows[row]
+        for col in 0..keys.len() {
+            let code = if row == 1 && col == 9 { 241u32 } else { keys.byte(col).to_u32() }
+            if code == key {
+                s.x = (col.to_f64() - (keys.len() - 1).to_f64() * 0.5 + offset[row]) * 0.077
+                s.y = (row.to_f64() - 1.0) * 0.37 - 0.06
+                return
+            }
+        }
+    }
+}
+
+// Timestamp, side and strength are shared by the audio and terrain hosts.
+@export("st_step")
+pub fn step(mut s: Step, key: u32, clock: f64, correct: u32, hit: u32, stealth: u32,
+            index: u32, last: f64, distance: f64) {
+    s = Step { stamp: clock, index: index.to_f64() }
+    keyboard(mut s, key)
+    s.pan = s.x * 1.35
+    if index % 2 != 0 { s.side = 1.0 }
+    let space = key == 32
+    if stealth != 0 && correct != 0 {
+        s.sliding = 1.0
+        let gap = if index == 0 { 1000.0 } else { clock - last }
+        gait(mut s.gait, gap, if space { 1 } else { 0 })
+        s.strength = 1.1 * s.gait.weight
+    } else {
+        let weight = if correct == 0 { -1.17 } else if hit != 0 { 1.1 } else { 0.81 }
+        s.strength = if space { weight * 1.74 } else { weight }
+    }
+    s.duration = s.gait.duration
+    if index != 0 { s.stride = s.gait.stride }
+    s.distance = distance + s.stride
+}
+
+// Newest first. A later shuffle can finish before an earlier long step.
+@export("st_travel")
+pub fn travel(steps: [f64], distance: f64, clock: f64, reduced: u32) -> f64 {
+    if reduced != 0 { return distance }
+    let result = distance
+    for i in 0..(steps.len() / 3) {
+        let age = clock - steps[i * 3]
+        let duration = steps[i * 3 + 1]
+        if age < duration { result -= steps[i * 3 + 2] * (1.0 - smooth(0.0, duration, age)) }
+    }
+    result
+}
+
+@repr(C)
+@derive(Copy) pub struct Print { x: f64, z: f64, side: f64 }
+
+@export("st_print")
+pub fn footprint(mut mark: Print, distance: f64, side: f64, x: f64, y: f64, travel: f64) {
+    let along = distance - travel
+    mark = Print { x: along * 68.0 + side * 9.0 + x * 13.0, z: along * 30.0 - side * 20.0 + y * 9.0, side }
+}
+
+@repr(C) @derive(Copy)
+pub struct Mark {
+    x: f64 = 0.0, y: f64 = 0.0, stamp: f64 = 0.0, strength: f64 = 0.0
+    distance: f64 = 0.0, stride: f64 = 0.0, duration: f64 = 0.0, drag: f64 = 0.0
+}
+
+@repr(C)
+pub struct Tracks {
+    count: u64 = 0
+    marks: [Mark; 12] = [Mark {}; 12]
+}
+
+@export("st_tracks_size")
+pub fn tracks_size() -> u32 { std.mem.size_of<Tracks>().to_u32() }
+
+@export("st_clear_tracks")
+pub fn clear_tracks(mut tracks: Tracks) { tracks.count = 0 }
+
+@export("st_strike")
+pub fn strike(mut tracks: Tracks, mut out: Step, key: u32, clock: f64,
+              correct: u32, hit: u32, stealth: u32) {
+    let prev = if tracks.count == 0 { Mark {} } else { tracks.marks[0] }
+    step(mut out, key, clock, correct, hit, stealth, tracks.count.to_u32(), prev.stamp, prev.distance)
+    for j in 0..11 { tracks.marks[11 - j] = tracks.marks[10 - j] }
+    tracks.marks[0] = Mark {
+        x: out.x, y: out.y, stamp: clock, strength: out.strength,
+        distance: out.distance, stride: out.stride, duration: out.duration, drag: out.gait.drag
+    }
+    tracks.count += 1
+}
+
+// Shared GPU stream for both games: walk.xyz, then (x,y,age,weight,drag).
+@export("st_project")
+pub fn project(tracks: Tracks, mut out: [f64], clock: f64, reduced: u32,
+               width: f64, height: f64, sky: f64, bank: f64, band: f64, zoom: f64) {
+    let count = if tracks.count > 12 { 12u64 } else { tracks.count }
+    let motion = [0.0f64; 36]
+    for i in 0..count {
+        let s = tracks.marks[i]
+        motion[i * 3] = s.stamp
+        motion[i * 3 + 1] = s.duration
+        motion[i * 3 + 2] = s.stride
+    }
+    let distance = if count == 0 { 0.0 } else { tracks.marks[0].distance }
+    let along = travel(motion[0..(3 * count)], distance, clock, reduced)
+    let horizon = 0.448 * sky / height
+    let depth = 1.0 / max(0.3, (bank - 0.23 * band) / height - horizon)
+    let unit = depth * zoom / height
+    out[0] = 68.0 * unit * along
+    out[1] = 30.0 * unit * along
+    out[2] = if tracks.count % 2 == 0 { 1.0 } else { -1.0 }
+    for i in 0..12 {
+        let k = 3 + i * 5
+        if i >= count {
+            out[k + 2] = -1.0
+            continue
+        }
+        let s = tracks.marks[i]
+        let p = Print { x: 0.0, z: 0.0, side: 0.0 }
+        let side = if (tracks.count - i) % 2 == 0 { 1.0 } else { -1.0 }
+        footprint(mut p, s.distance, side, s.x, s.y, along)
+        let z = max(0.08, depth + p.z * unit)
+        out[k] = width * 0.5 + (0.115 * width * depth + p.x * unit * height) / z
+        out[k + 1] = height * (horizon + 1.0 / z)
+        out[k + 2] = (clock - s.stamp) * 0.001
+        out[k + 3] = s.strength
+        out[k + 4] = s.drag
+    }
+}

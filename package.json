@@ -1,0 +1,21 @@
+{
+  "name": "sandtype",
+  "private": true,
+  "version": "0.2.0",
+  "scripts": {
+    "build:wasm": "node scripts/blood.mjs",
+    "build:web": "node scripts/empaquetar.mjs && node sandwalk/build.mjs",
+    "build": "npm run build:wasm && npm run build:web",
+    "test": "node --test test/*.test.cjs sandwalk/travesia.test.mjs",
+    "test:blood": "node scripts/blood.mjs test"
+  },
+  "devDependencies": {
+    "esbuild": "0.27.3"
+  },
+  "imports": {
+    "#sandtype-wasm": {
+      "browser": "./dist/sandtype.wasm",
+      "default": "./scripts/wasm.cjs"
+    }
+  }
+}

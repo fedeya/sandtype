@@ -1,0 +1,156 @@
+namespace sandtype
+
+// The sheet spreads from the button before gravity pulls it down. Sample
+// both menisci in viewport units so resizes and skipped frames are harmless.
+priv fn rivulet(x: f64, t: f64) -> f64 {
+    let bend = 0.41 * std.f64.sin(x * 16.0 + t * 2.3)
+    let stream = 0.5 + 0.5 * std.f64.sin(x * 67.0 + bend + 1.7 * std.f64.sin(x * 22.0))
+    let bead = stream * stream * stream
+    let vein = 0.5 + 0.5 * std.f64.sin(x * 193.0 + bend * 2.0)
+    0.16 * std.f64.sin(x * 18.0) + 0.21 * std.f64.cos(x * 31.0) +
+        bead * (0.55 + 0.33 * std.f64.cos(x * 89.0)) + 0.35 * vein * vein * vein * vein
+}
+
+// Header: swap scene, letter formation, finished. Then triples of lower and
+// upper boundaries and film shading, followed by detached drops (x, y, radius, stretch).
+@export("st_spill")
+pub fn spill(mut out: [f64], elapsed: f64, origin: f64, top: f64, aspect: f64, columns: u32) {
+    let count = columns.to_u64()
+    if count < 2 || out.len() < 3 + 3 * count + 4 * 42 { return }
+    let t = max(0.0, elapsed * 0.001)
+    out[0] = if t >= 1.25 { 1.0 } else { 0.0 }
+    out[1] = smooth(0.96, 1.81, t) * (1.0 - smooth(2.24, 2.89, t))
+    out[2] = if t >= 3.59 { 1.0 } else { 0.0 }
+    let film = (1.0 - smooth(0.72, 1.54, t)) + smooth(2.14, 2.95, t)
+    let width = clamp(aspect, 0.65, 2.4)
+    for i in 0..count {
+        let x = i.to_f64() / (count - 1).to_f64()
+        let span = std.f64.abs(x - origin)
+        let local = t - 0.49 * span
+        let u = x * width
+        let flow = rivulet(u, t)
+        let edge = smooth(-0.028, 0.027, local)
+        let front = top + 0.036 + 0.15 * local + 2.59 * local * local +
+            0.215 * smooth(0.0, 0.38, local) * flow
+        let drain = max(0.0, t - 2.29 - 0.12 * std.f64.sin(u * 8.7))
+        let tail = -0.12 + 1.51 * drain * drain + 0.21 * rivulet(1.0 - u, t) * smooth(0.0, 0.47, drain)
+        out[3 + i * 3] = mix(-0.025, min(1.35, front), edge)
+        out[4 + i * 3] = max(tail, top - 0.02 - 2.3 * local)
+        let reflection = rivulet(u + 0.009, t) - flow
+        out[5 + i * 3] = (0.08 + 0.19 * film) * (0.62 * reflection - 0.72 * flow)
+    }
+    let rng = Scatter { seed: 1187 }
+    for j in 0..42 {
+        let index = 3 + count * 3 + j * 4
+        let x = sample(mut rng)
+        let size = sample(mut rng)
+        let age = t - 0.49 * std.f64.abs(x - origin) - sample(mut rng) * 0.11
+        let dt = if t < 2.0 { age } else { t - 2.44 - size * 0.27 }
+        let y = if t < 2.0 { top + dt * (0.64 + size * 0.87) + 2.88 * dt * dt }
+            else { -0.04 + 1.84 * dt * dt }
+        out[index] = x
+        out[index + 1] = y
+        out[index + 2] = (0.002 + size * size * 0.009) * smooth(0.0, 0.09, dt)
+        out[index + 3] = 1.17 + 2.25 * max(0.0, dt)
+    }
+}
+
+// A full-width curtain of windblown sand passes over the eclipse.
+// Leave room for turbulence and feathering on both sides of the switch.
+@export("st_gust")
+pub fn gust(mut out: [f64], elapsed: f64) {
+    let t = max(0.0, elapsed * 0.001)
+    out[0] = if t >= 0.84 { 1.0 } else { 0.0 }
+    out[1] = 0.0
+    out[2] = if t >= 1.80 { 1.0 } else { 0.0 }
+    out[3] = mix(-0.51, 1.51, smooth(0.0, 0.88, t))
+    out[4] = mix(-0.51, 1.51, smooth(0.78, 1.80, t))
+    out[5] = smooth(0.23, 1.27, t)
+}
+
+// Two soft valve closures with a falling fundamental, recorded at 24 kHz.
+@export("st_heart_pcm")
+pub fn heart_pcm(mut pcm: [f32]) {
+    let rng = Scatter { seed: 1039 }
+    let breath = 0.0f64
+    let t = 0.0f64
+    for v in mut pcm {
+        breath += (sample(mut rng) * 2.0 - 1.0 - breath) * 0.056
+        let phase = 6.28318530718 * (44.0 * t + 2.4 * (1.0 - std.f64.exp(-19.0 * t)))
+        let second = t - 0.176
+        let lub = bump(t, 0.018, 0.173) * (0.60 * std.f64.sin(phase) +
+            0.17 * std.f64.sin(phase * 1.92) + 0.34 * breath)
+        let dub = bump(second, 0.012, 0.138) * (0.42 * std.f64.sin(second * 410.0) +
+            0.13 * std.f64.sin(second * 816.0) + 0.27 * breath)
+        v = clamp(lub + dub, -0.95, 0.95).to_f32()
+        t += 1.0 / 24000.0
+    }
+}
+
+// Sample danger at each beat. In Summon, stay on the existing 150 BPM grid.
+@export("st_heart")
+pub fn heart(mut out: [f64], ms: f64, due: f64, danger: f64, calling: u32) {
+    let pressure = clamp(danger, 0.0, 1.0)
+    let interval = if calling != 0 { if pressure > 0.77 { BEAT } else { 2.0 * BEAT } }
+        else { mix(1080.0, 412.0, pressure) }
+    let start = if ms - due > 110.0 {
+        if calling != 0 { std.f64.ceil(ms / BEAT) * BEAT } else { ms }
+    } else { due }
+    let fire = ms >= start
+    out[0] = if fire { start + interval } else { start }
+    out[1] = if fire { (0.41 + 0.48 * pressure) * (if calling != 0 { 0.46 } else { 1.0 }) } else { 0.0 }
+    out[2] = 0.92 + 0.23 * pressure
+}
+
+// A leader, a return stroke and the afterglow share the clock with the
+// thunder. Keep its apparent distance and azimuth fixed for one strike.
+@export("st_storm")
+pub fn storm(mut out: [f64], age: f64, danger: f64, seed: u32) {
+    let rng = Scatter { seed: seed.to_u64() * 7919 + 741 }
+    let reach = sample(mut rng)
+    let distance = (1.0 - danger * 0.54) * (0.26 + 0.72 * reach)
+    let side = if sample(mut rng) < 0.5 { -1.0 } else { 1.0 }
+    out[0] = min(1.0, 0.35 * bump(age, 22.0, 138.0) + bump(age - 87.0, 30.0, 720.0) +
+        0.21 * bump(age - 224.0, 21.0, 356.0))
+    out[1] = side * (0.125 + 0.278 * sample(mut rng))
+    out[2] = 23.0 * sample(mut rng)
+    out[3] = 0.07 + distance * 0.47
+    out[4] = 0.44 - 0.29 * distance
+    out[5] = 0.77 + 0.28 * sample(mut rng)
+    out[6] = (2100.0 + 2110.0 * sample(mut rng)) * (1.0 - 0.35 * danger)
+    // Grow the leader downward, then extinguish the channel before
+    // the diffuse light in the clouds has finished fading.
+    if out.len() >= 9 {
+        out[7] = smooth(0.0, 110.0, age)
+        out[8] = (0.30 + 0.70 * bump(age - 70.0, 47.0, 245.0) +
+            0.36 * bump(age - 218.0, 29.0, 350.0)) *
+            smooth(0.0, 23.0, age) * (1.0 - smooth(236.0, 485.0, age))
+    }
+}
+
+// Eclipse offsets in fractions of the sky height. The slow orbital drift,
+// changing backlight and rotating prominences keep moving between runs.
+@export("st_eclipse")
+pub fn eclipse(mut out: [f64], t: f64, danger: f64, pulse: f64) {
+    let phase = t * 0.49 + 0.29 * std.f64.sin(t * 0.63)
+    out[0] = 0.072 * std.f64.sin(t * 0.16)
+    out[1] = 0.012 * std.f64.sin(t * 0.27 + 0.4)
+    out[2] = 0.95 + 0.17 * std.f64.sin(t * 1.56) + 0.075 * std.f64.sin(t * 3.1 + 1.8)
+        + 0.27 * danger + 0.21 * pulse
+    out[3] = phase
+}
+
+// The head is wedged inside the throat. On the second contraction
+// the folds pull it down and away from the camera into the closing valve.
+@export("st_relic")
+pub fn relic(mut out: [f64], age: f64, pull: f64, close: f64, scene: u32) {
+    let side = if scene == 1 { -1.0 } else { 1.0 }
+    let rise = smooth(0.12, 0.85, age)
+    out[0] = side * (0.068 - 0.088 * rise + 0.137 * pull)
+    out[1] = -0.084 + 0.117 * rise - 0.18 * close
+    out[2] = 1.86 + 0.21 * close + 1.52 * pull
+    out[3] = -0.22 + side * (0.47 - 0.54 * rise - 1.06 * close)
+    out[4] = 0.22 - 0.30 * rise + 0.84 * pull
+    out[5] = side * (0.41 - 0.29 * rise + 1.14 * close)
+    out[6] = smooth(-0.15, 0.38, age) * (1.0 - smooth(0.34, 0.94, close))
+}

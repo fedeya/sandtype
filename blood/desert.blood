@@ -1,0 +1,163 @@
+namespace sandtype
+
+// Dimensionless boot coordinates. A cell is 1/20 of a half-stride unit.
+// Exchange equal volumes between neighbours above the angle of repose.
+priv fn slip(mut bed: [f64], a: u64, b: u64, limit: f64) {
+    let delta = bed[a] - bed[b]
+    let flux = (delta - clamp(delta, -limit, limit)) * 0.31
+    bed[a] -= flux
+    bed[b] += flux
+}
+
+priv fn encode(x: f64) -> u8 { clamp(128.5 + x * 127.0, 0.0, 255.0).to_u8() }
+
+// A 64 x 40 x 16 time volume. Heel pressure precedes toe pressure. The rim
+// receives the expelled sand, then slumps inward as the foot lifts.
+// Reuse the simulation for every stamp, with continuous filtering in time.
+@export("st_soil")
+pub fn soil(mut out: [u8]) {
+    let bed = [0.0f64; 2560]
+    let pressure = [0.0f64; 2560]
+    let rim = [0.0f64; 2560]
+    let mass = 0.0
+    let rng = Scatter { seed: 341 }
+    for y in 0..40 {
+        for x in 0..64 {
+            let i = y * 64 + x
+            let u = (x.to_f64() - 31.5) * 0.05
+            let v = (y.to_f64() - 19.5) * 0.05
+            let toe = std.f64.hypot((u - 0.34) * 1.61, (v - 0.018) * 2.46)
+            let heel = std.f64.hypot((u + 0.592) * 2.61, v * 2.93)
+            let arch = std.f64.hypot((u + 0.14) * 2.19, (v + 0.106) * 3.85)
+            let r = min(min(toe, heel), arch) + 0.103 * (sample(mut rng) - 0.5)
+            let tread = 0.86 + 0.14 * std.f64.cos(u * 24.0 + std.f64.abs(v) * 7.0)
+            pressure[i] = (1.0 - smooth(0.64, 1.07, r)) * tread * (if u < -0.38 { 0.26 } else { 0.21 })
+            let edge = (r - 1.19) / 0.27
+            rim[i] = std.f64.exp(-edge * edge) * (0.66 + 0.68 * sample(mut rng))
+            mass += rim[i]
+        }
+    }
+    for frame in 0..16 {
+        let tick = frame.to_f64()
+        let removed = 0.0
+        if frame < 6 {
+            for i in 0..2560 {
+                let delay = (i % 64).to_f64() * 0.047
+                let amount = pressure[i] * smooth(delay, delay + 2.5, tick + 1.3)
+                let drop = max(0.0, amount + min(0.0, bed[i]))
+                bed[i] -= drop
+                removed += drop
+            }
+            for i in 0..2560 { bed[i] += rim[i] * removed / mass }
+        }
+        // 34 degrees for loose sand, steeper while held under load.
+        let limit = mix(0.076, 0.0337, smooth(2.0, 8.0, tick))
+        for pass in 0..3 {
+            for j in 0..2560 {
+                let i = if pass == 1 { 2559 - j } else { j }
+                if i % 64 != 63 { slip(mut bed, i, i + 1, limit) }
+                if i < 2496 { slip(mut bed, i, i + 64, limit) }
+            }
+        }
+        for i in 0..2560 {
+            let k = (frame * 2560 + i) * 4
+            let interior = i >= 64 && i < 2496 && i % 64 != 0 && i % 64 != 63
+            out[k] = encode(bed[i] * 3.4)
+            out[k + 1] = if interior { encode((bed[i - 1] - bed[i + 1]) * 8.0) } else { 128 }
+            out[k + 2] = if interior { encode((bed[i - 64] - bed[i + 64]) * 8.0) } else { 128 }
+            out[k + 3] = clamp(pressure[i] * 945.0, 0.0, 255.0).to_u8()
+        }
+    }
+}
+
+// Periodic value noise on the three axes of a volume of suspended dust.
+priv fn density(grid: [f64], x: u64, y: u64, z: u64, stride: u64) -> f64 {
+    let a = smooth(0.0, stride.to_f64(), (x % stride).to_f64())
+    let b = smooth(0.0, stride.to_f64(), (y % stride).to_f64())
+    let c = smooth(0.0, stride.to_f64(), (z % stride).to_f64())
+    let sum = 0.0
+    for j in 0..2 {
+        let row = ((y / stride + j) % (32 / stride)) * 32
+        let wy = if j == 0 { 1.0 - b } else { b }
+        for k in 0..2 {
+            let base = row + ((z / stride + k) % (64 / stride)) * 512
+            let wz = if k == 0 { 1.0 - c } else { c }
+            let next = (x / stride + 1) % (64 / stride)
+            sum += wy * wz * mix(grid[base + x / stride], grid[base + next], a)
+        }
+    }
+    sum
+}
+
+// Red stores local density. Green stores direct-light transmission through
+// the neighbouring dust toward the low sun. Integrate once on upload.
+@export("st_haze")
+pub fn haze(mut out: [u8]) {
+    let rng = Scatter { seed: 9719 }
+    let grid = [0.0f64; 16384]
+    for v in mut grid { v = sample(mut rng) }
+    for z in 0..64 {
+        for y in 0..32 {
+            for x in 0..64 {
+                let i = 2 * (z * 2048 + y * 64 + x)
+                let cloud = 0.53 * density(grid, x, y, z, 16) + 0.28 * density(grid, x, y, z, 8)
+                    + 0.13 * density(grid, x, y, z, 4) + 0.06 * density(grid, x, y, z, 2)
+                out[i] = (255.0 * smooth(0.34, 0.74, cloud)).to_u8()
+            }
+        }
+    }
+    for z in 0..64 {
+        for y in 0..32 {
+            for x in 0..64 {
+                let depth = 0.0
+                for k in 1..13 {
+                    let p = (z + k * 2) % 64 * 2048 + (y + k) % 32 * 64 + (x + 64 - k) % 64
+                    depth += out[p * 2].to_f64() / 255.0
+                }
+                out[2 * (z * 2048 + y * 64 + x) + 1] = (255.0 * std.f64.exp(-0.19 * depth)).to_u8()
+            }
+        }
+    }
+}
+
+// Phase of the advancing pressure front, also used by the audio mixer.
+priv fn drive(distance: f64) -> f64 { (18.0 - distance) * 2.32 }
+
+@export("st_desert")
+pub fn desert(mut out: [f64], world: u32, seconds: f64, distance: f64, force: f64,
+              activity: f64, age: f64, seal: f64, pull: f64, scene: u32, motion: u32) {
+    let wind = if world == 3 { 0.92 } else if world == 2 { 0.12 } else { 0.32 }
+    let gust = 0.61 + 0.24 * std.f64.sin(seconds * 0.64) + 0.15 * std.f64.sin(seconds * 1.73 + 0.36)
+    let speed = if motion == 0 { 0.0 } else { activity }
+    let wave = drive(distance)
+    let stroke = 0.5 + 0.5 * std.f64.cos(wave)
+    let piston = stroke * stroke * stroke
+    // Integrated wind avoids reversing the cloud when the gust subsides.
+    out[0] = wind * (0.61 * seconds - 0.375 * std.f64.cos(seconds * 0.64)
+        - 0.087 * std.f64.cos(seconds * 1.73 + 0.36))
+    out[1] = wind * gust
+    out[2] = if world == 3 { 0.245 } else if world == 2 { 0.064 } else { 0.112 }
+    out[3] = if world == 4 { 0.31 } else if world == 2 { 0.48 } else if world == 3 { 0.66 } else { 1.0 }
+    // Alternating segments push a widening train of ridges through the sand.
+    out[4] = 0.25 * std.f64.sin(wave * 0.41) * speed * force
+    out[5] = piston * speed
+    out[6] = wave
+    out[7] = force * speed * (0.62 + 0.59 * piston)
+    // Different attack paths load the lip on different sides. The first
+    // contraction travels behind the teeth. The second follows the camera.
+    let direction = if scene == SLIDE { -1.0 } else { 1.0 }
+    let c = cues(scene)
+    let ms = age * 1000.0 + c.contact
+    let impact = bump(ms - c.contact, 25.0, 310.0)
+    let shut = bump(ms - c.entry + 34.0, 89.0, 470.0)
+    let swallow = bump(ms - c.pull + 145.0, 255.0, 740.0)
+    let load = smooth(-1.2, -0.13, age) * (1.0 - seal)
+    out[8] = direction * (0.22 * load + 0.068 * std.f64.sin(7.8 * age) * (1.0 - pull))
+    out[9] = 0.092 * load + 0.19 * impact - 0.078 * shut
+    out[10] = 0.22 + 1.76 * max(0.0, age) + 0.34 * pull
+    out[11] = 0.37 * impact + 0.46 * shut + 0.64 * swallow
+    out[12] = direction * (0.026 * impact - 0.047 * shut + 0.048 * swallow)
+    out[13] = 0.034 * impact - 0.029 * shut + 0.041 * swallow
+    out[14] = impact + 0.65 * shut
+    out[15] = swallow
+}

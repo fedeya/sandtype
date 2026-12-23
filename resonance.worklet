@@ -1,0 +1,48 @@
+// Load the already compiled Blood module into the audio thread once.
+// SharedArrayBuffer, cross-origin isolation and network access are unnecessary.
+class SandResonance extends AudioWorkletProcessor {
+  constructor({processorOptions:{module}}) {
+    super()
+    const w = this.w = new WebAssembly.Instance(module).exports
+    w.__wasm_call_ctors?.()
+    this.state = w.blood_alloc(w.st_synth_size(), 16)
+    this.ptr = w.blood_alloc(4096 * 4, 16)
+    if (!this.state || !this.ptr) throw Error('Sin memoria de audio')
+    this.buffer = new Float32Array(w.memory.buffer, this.ptr, 4096)
+    w.st_synth_start(this.state)
+    this.active = false
+    this.gain = 0
+    this.pitch = 37
+    this.scene = 3
+    this.start = 0
+    this.live = true
+    this.port.onmessage = ({data}) => {
+      if (data.stop) this.live = false
+      else if (data.scene !== undefined) {
+        this.active = true
+        this.scene = data.scene
+        this.start = data.start
+        this.end = data.end
+      } else {
+        if (data.gain > 0) this.active = true
+        this.gain = data.gain
+        this.pitch = data.pitch
+      }
+    }
+  }
+  process(inputs, outputs) {
+    if (!this.live || (this.scene < 3 && currentTime >= this.end)) return false
+    if (!this.active) return true
+    const channel = outputs[0][0]
+    if (!channel) return true
+    // Do not allocate a view, message or buffer in the render loop.
+    for (let offset = 0; offset < channel.length; offset += this.buffer.length) {
+      const count = Math.min(this.buffer.length, channel.length - offset)
+      const ms = ((currentFrame + offset) / sampleRate - this.start) * 1000
+      this.w.st_synth(this.state, this.ptr, count, sampleRate, this.gain, this.pitch, this.scene, ms)
+      for (let i = 0; i < count; i++) channel[offset+i] = this.buffer[i]
+    }
+    return true
+  }
+}
+registerProcessor('sand-resonance', SandResonance)

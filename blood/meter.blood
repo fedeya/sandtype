@@ -1,0 +1,103 @@
+namespace sandtype
+
+// Six seconds at over 80 key events per second. Old marks are overwritten.
+@repr(C)
+pub struct History {
+    count: u64 = 0
+    stamps: [f64; 512] = [0.0; 512]
+    heights: [f64; 512] = [0.0; 512]
+    hits: [bool; 512] = [false; 512]
+}
+
+priv fn record(mut h: History, time: f64, level: f64, hit: bool) {
+    let i = h.count % 512
+    h.stamps[i] = time
+    h.heights[i] = level
+    h.hits[i] = hit
+    h.count += 1
+}
+
+// One height every four CSS pixels. A strike affects only nearby bars.
+@export("st_wave")
+pub fn wave(r: Run, mut bars: [f64], w: f64, time: f64, reduced: u32) -> u32 {
+    let span = clamp(w * 7.0, 1700.0, 4000.0)
+    let scroll = if reduced != 0 { 0.0 } else { time * 0.012 }
+    let count = min(bars.len().to_f64(), std.f64.ceil(max(0.0, w - 1.0) / 4.0)).to_u64()
+    for i in 0..count {
+        let n = 1.0 + i.to_f64() * 4.0 + scroll
+        let base = 0.5 + 0.5 * std.f64.sin(n * 0.047 + 2.0 * std.f64.cos(n * 0.011))
+        let texture = 0.5 + 0.5 * std.f64.sin(n * 0.36 + 1.6 * std.f64.cos(n * 0.7))
+        bars[i] = 1.2 + (1.0 + 8.0 * base * base * base) * texture
+    }
+    for j in 0..512 {
+        if j >= r.history.count { break }
+        let age = time - r.history.stamps[(r.history.count - 1 - j) % 512]
+        if age >= span + 300.0 { break }
+        let center = w - age / span * w
+        let start = max(0.0, std.f64.floor((center - 12.0) / 4.0)).to_u64()
+        for i in start..(start + 7) {
+            if i >= count { break }
+            let f = max(0.0, 1.0 - std.f64.abs(1.0 + i.to_f64() * 4.0 - center) / 11.0)
+            bars[i] += f * f * (14.0 + r.danger * 0.09)
+        }
+    }
+    for i in 0..count { bars[i] = min(21.0, bars[i] * (1.0 + r.danger / 190.0)) }
+    count.to_u32()
+}
+
+// Emit (x, radius, color) triples after the target and halo intensity.
+@export("st_rhythm")
+pub fn rhythm(mut out: [f64], w: f64, time: f64, active: u32, reduced: u32) -> u32 {
+    let target = max(14.0, w * 0.22)
+    let spacing = clamp(w / 5.6, 30.0, 91.0)
+    let phase = time / BEAT - std.f64.floor(time / BEAT)
+    let pulse = 1.0 - min(phase, 1.0 - phase) * 2.0
+    out[0] = target
+    out[1] = 0.08 + 0.67 * std.f64.pow(pulse, 6.0)
+    let cursor = 2u64
+    for i in 0..(std.f64.ceil(w / spacing).to_u64() + 4) {
+        if reduced != 0 && i != 2 { continue }
+        let offset = if reduced != 0 { 0.0 } else { phase }
+        let x = target + (i.to_f64() - 2.0 - offset) * spacing
+        if x < 0.0 || x > w { continue }
+        if cursor + 3 > out.len() { break }
+        out[cursor] = x
+        out[cursor + 1] = if i % 4 == 2 { 4.0 } else { 3.2 }
+        out[cursor + 2] = if x < target - 8.0 { 1.0 }
+            else if active != 0 && std.f64.abs(target - x) < 10.0 { 2.0 } else { 0.0 }
+        cursor += 3
+    }
+    cursor.to_u32()
+}
+
+@export("st_chart")
+pub fn chart(r: Run, mut out: [f64]) -> u32 {
+    let span = clamp(r.time, 1000.0, 6000.0)
+    let start = max(r.time - span, 0.0)
+    out[0] = start
+    let cursor = 1u64
+    if r.calling {
+        let t = std.f64.ceil(start / BEAT) * BEAT
+        while t <= r.time {
+            out[cursor] = 3.0 + (t - start) / span * 354.0
+            out[cursor + 1] = 0.0
+            out[cursor + 2] = 0.0
+            cursor += 3
+            t += BEAT
+        }
+    }
+    let first = if r.history.count > 512 { r.history.count - 512 } else { 0u64 }
+    for j in first..r.history.count {
+        let i = j % 512
+        let time = r.history.stamps[i]
+        if time < start { continue }
+        let hit = r.history.hits[i]
+        let level = r.history.heights[i]
+        let warn = if r.calling { !hit } else { level >= 65.0 }
+        out[cursor] = 3.0 + (time - start) / span * 354.0
+        out[cursor + 1] = if !r.calling { 5.0 + 0.14 * level } else if hit { 14.0 } else { 6.0 }
+        out[cursor + 2] = if warn { 1.0 } else { 0.0 }
+        cursor += 3
+    }
+    cursor.to_u32()
+}

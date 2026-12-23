@@ -1,0 +1,77 @@
+const test = require('node:test')
+const assert = require('node:assert/strict')
+const bridge = require('../blood.cjs')
+const SandRun = require('../motor.js')
+
+test('el vocabulario de Blood mantiene la introducción y admite partidas completas', async () => {
+  const {codeWords,placeBald} = await import('../sangre.mjs')
+  assert.equal(new Set(codeWords).size, codeWords.length)
+  assert.ok(codeWords.every(w => /^[a-z]+$/.test(w)))
+  for (const first of [true, false]) {
+    const round = SandRun.words(codeWords, first, 110).slice(0, codeWords.length)
+    placeBald(round)
+    assert.ok(round.join(' ').slice(0,30).includes('bald'))
+    assert.deepEqual(new Set(round), new Set(codeWords))
+    if (first) assert.equal(round.slice(0,5).join(' '), 'blood anomaly dax bald opencode')
+    const run = new SandRun('call', 60)
+    const words = round.join(' ')
+    for (let i=0;i<run.goal;i++) run.press(i*SandRun.BEAT, words[i], words[i])
+    assert.equal(run.outcome, 'win')
+  }
+})
+
+test('el latido tiene dos golpes separados y termina sin recorte', () => {
+  const {engine,output,result} = bridge.state(0,3840)
+  const samples = new Float32Array(result.buffer,output,7680)
+  engine.st_heart_pcm(output, samples.length)
+  assert.ok(samples.every(n => Number.isFinite(n) && Math.abs(n)<1))
+  assert.equal(Math.abs(samples[0]), 0)
+  assert.ok(samples.slice(0,3800).some(v=>v>.4))
+  assert.ok(samples.slice(4152,4224).every(v=>v===0))
+  assert.ok(samples.slice(4224,7300).some(v=>v>.26))
+  assert.ok(samples.slice(-100).every(v=>v===0))
+})
+
+test('el pulso visual y el sonido comparten el reloj de juego y se reinician juntos', async () => {
+  const {BloodPulse} = await import('../sangre.mjs')
+  const pulse = new BloodPulse()
+  const beats = []
+  const audio = {heartbeat:volume=>beats.push(volume)}
+  assert.equal(pulse.tick(0, 0, false, audio),1)
+  assert.equal(pulse.tick(800, 0, false, audio),0)
+  assert.equal(beats.length,1)
+  assert.equal(pulse.tick(1080, 1, false, audio),1)
+  assert.ok(beats[1]>beats[0])
+  pulse.reset()
+  assert.equal(pulse.tick(0, 0, true, audio),1)
+  assert.equal(pulse.tick(400, .25, true, audio),0)
+  assert.equal(pulse.tick(800, .4, true, audio),1)
+  assert.equal(beats.length,4)
+})
+
+test('los rayos desaparecen, se renuevan y respetan el movimiento reducido', async () => {
+  const {Storm} = await import('../sangre.mjs')
+  const storm = new Storm()
+  const desert = {params:{storm:{value:{set(...v){this.values=v}}},leader:{}},reduced:{matches:false}}
+  const strikes = []
+  const sound = {lightning(...args){strikes.push(args)}}
+  const sample = now => {
+    storm.tick(now, 0, desert, sound)
+    return desert.params.storm.value.values
+  }
+  storm.reset(0,false)
+  assert.equal(sample(0)[3],0)
+  sample(540)
+  const flash = sample(657)
+  assert.equal(flash[3],1)
+  assert.equal(sample(1100)[3],0)
+  assert.equal(strikes.length,1)
+  const next = storm.next
+  sample(next)
+  assert.notEqual(sample(next+117)[2],flash[2])
+  assert.equal(strikes.length,2)
+  desert.reduced.matches=true
+  assert.deepEqual(sample(next+133),[0,0,0,0])
+  assert.deepEqual(sample(next+5000),[0,0,0,0])
+  assert.equal(strikes.length,2)
+})

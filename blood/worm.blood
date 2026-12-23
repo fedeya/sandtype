@@ -1,0 +1,230 @@
+namespace sandtype
+
+priv const RUSH: u32 = 0
+priv const SLIDE: u32 = 1
+
+// The gallery, camera and audio use the same millisecond cues.
+@repr(C) @derive(Copy)
+pub struct Cues { contact: f64, entry: f64, pull: f64, fade: f64, black: f64, end: f64 }
+
+priv fn cues(scene: u32) -> Cues {
+    let (contact, entry, pull) = match scene {
+        0 => (1746.0f64, 2020.0f64, 2840.0f64)
+        1 => (2346.0f64, 2660.0f64, 3600.0f64)
+        _ => (1766.0f64, 2080.0f64, 2950.0f64)
+    }
+    Cues { contact, entry, pull, fade: pull + 255.0, black: pull + 555.0, end: pull + 1350.0 }
+}
+
+@export("st_cues")
+pub fn scene_times(mut out: Cues, scene: u32) { out = cues(scene) }
+
+@export("st_darkness")
+pub fn darkness(scene: u32, ms: f64) -> f64 {
+    let c = cues(scene)
+    std.f64.pow(clamp((ms - c.fade) / (c.black - c.fade), 0.0, 1.0), 1.6)
+}
+
+@repr(C)
+@derive(Copy) pub struct Rotation { available: u32 = 0, last: u32 }
+@export("st_deck_size")
+pub fn deck_size() -> u32 { std.mem.size_of<Rotation>().to_u32() }
+
+@export("st_deck")
+pub fn deck(mut r: Rotation, last: u32) { r = Rotation { last } }
+
+@export("st_next")
+pub fn next(mut r: Rotation, draw: f64) -> u32 {
+    if r.available == 0 { r.available = 7 }
+    let choices = [0u32; 3]
+    let count = 0u64
+    for i in 0..3 {
+        let id = i.to_u32()
+        if id != r.last && (r.available & (1u32 << id)) != 0 {
+            choices[count] = id
+            count += 1
+        }
+    }
+    let choice = (draw * count.to_f64()).to_u64()
+    let id = choices[choice]
+    r.last = id
+    r.available ^= 1u32 << id
+    id
+}
+
+@repr(C)
+@derive(Copy) pub struct Passage {
+    position: f64 = 18.0
+    force: f64 = 0.0
+    peak: f64 = 0.0
+    bearing: f64 = -0.24
+    activity: f64 = 0.0
+    origin: f64 = -1.0
+    last_force: f64 = 0.0
+    last_bearing: f64 = 0.0
+}
+
+@export("st_passage_size")
+pub fn passage_size() -> u32 { std.mem.size_of<Passage>().to_u32() }
+
+@export("st_reset")
+pub fn reset(mut p: Passage) { p = Passage {} }
+
+@export("st_follow")
+pub fn follow(mut p: Passage, dt: f64, threat: f64, reaction: u32) {
+    if threat == 0.0 && p.force < 0.003 {
+        reset(mut p)
+        return
+    }
+    let leaving = reaction == WITHDRAW || reaction == CALM
+    let pursuing = reaction == HUNT || reaction == SUMMON
+    let speed = if leaving { 0.19 } else if reaction == LISTEN { 0.0 } else if pursuing { 1.0 } else { 0.61 }
+    p.activity = mix(p.activity, speed, 1.0 - std.f64.exp(-dt * 8.0))
+    if reaction == LISTEN { return }
+    let direction = if leaving { -0.36 } else if pursuing { 0.0 } else { -0.15 + 0.11 * threat }
+    let turn = if pursuing { 6.8 } else { 2.6 }
+    p.bearing = mix(p.bearing, direction, 1.0 - std.f64.exp(-dt * turn))
+    p.peak = max(p.peak, threat)
+    let exposure = smooth(0.0, 0.15, threat) * (0.68 + 0.32 * threat) * (if leaving { 0.28 } else { 1.0 })
+    let rate = if exposure > p.force { 8.0 } else { 3.7 }
+    p.force = mix(p.force, exposure, 1.0 - std.f64.exp(-dt * rate))
+    if threat > 0.0 && !leaving {
+        let limit = 1.0 / (0.072 + 0.223 * p.peak + (if reaction == HUNT { 0.033 } else { 0.0 }))
+        p.position = mix(p.position, min(p.position, limit), 1.0 - std.f64.exp(-dt * 5.7))
+    }
+}
+
+@repr(C)
+pub struct Frame {
+    down: f64 = 0.0
+    open: f64 = 0.0
+    plunge: f64 = 0.0
+    pitch: f64 = 0.0
+    height: f64 = 1.0
+    radius: f64 = 0.0
+    seal: f64 = 0.0
+    roll: f64 = 0.0
+    rush: f64 = 0.0
+    breach: f64 = 0.0
+    elapsed: f64 = 0.0
+    dx: f64 = 0.0
+    dz: f64 = 0.0
+    advance: f64 = 0.0
+    age: f64 = 0.0
+    pull: f64 = 0.0
+    close: f64 = 0.0
+}
+
+// The charge stays horizontal while the camera drops to the dune.
+priv fn rush(mut p: Passage, mut f: Frame, t: f64) {
+    f.down = smooth(0.17, 1.05, t)
+    f.open = smooth(0.65, 1.47, t)
+    let near = 2.47 * (1.0 - smooth(0.72, 2.02, t)) - 0.30 * smooth(1.72, 2.04, t)
+    p.position = mix(p.origin, near, smooth(0.0, 1.04, t))
+    p.force = mix(p.last_force, 1.0, smooth(0.0, 0.28, t))
+    f.pitch = (0.075 * f.down - 0.154 * smooth(0.86, 1.68, t)) * (1.0 - f.seal)
+    f.roll = 0.106 * f.down - 0.048 * smooth(1.16, 1.9, t)
+    f.rush = 1.0
+    f.height = 1.0 - 0.804 * f.down - 0.09 * f.open - 0.081 * f.seal
+    f.radius = 0.76 * f.open
+}
+
+priv fn slide(mut p: Passage, mut f: Frame, t: f64) {
+    f.down = smooth(0.18, 1.12, t)
+    f.breach = smooth(0.64, 1.51, t)
+    f.open = smooth(0.97, 1.78, t)
+    let slip = std.f64.pow(smooth(1.26, 2.52, t), 1.6)
+    f.plunge = smooth(2.23, 2.7, t)
+    let run = smooth(0.0, 1.05, t)
+    f.dz = 1.36 * (1.0 - slip)
+    f.dx = -0.235 * (1.0 - slip)
+    f.elapsed = t
+    p.position = f.dz + (p.origin - 1.36) * (1.0 - run) / (1.0 + run * p.origin * 0.47)
+    p.force = mix(p.last_force, 1.0, smooth(0.0, 0.22, t)) * (1.0 - f.breach)
+    f.height = 1.0 - 0.12 * f.breach - 0.46 * slip - 0.71 * f.plunge
+    f.pitch = std.f64.atan2(max(0.1, f.height + 0.31 * f.breach), p.position) * f.down
+    f.roll = -0.085 * f.breach - 0.12 * slip
+    f.radius = f.open * 0.48
+}
+
+priv fn sink(mut p: Passage, mut f: Frame, t: f64) {
+    let run = smooth(0.0, 1.20, t)
+    f.down = smooth(0.36, 1.36, t)
+    f.open = smooth(1.05, 1.65, t)
+    f.plunge = smooth(1.63, 2.12, t)
+    p.position = mix(p.origin, 0.0, run) / (1.0 + run * p.origin * 0.49)
+    p.force = mix(p.last_force, 1.0, smooth(0.0, 0.24, t)) * (1.0 - smooth(0.88, 1.32, t))
+    f.pitch = std.f64.atan2(1.0, max(0.0, p.position)) * f.down
+    f.height = 1.0 - 0.31 * f.open - 0.76 * f.plunge
+    f.radius = 0.60 * f.open
+}
+
+@export("st_collapse")
+pub fn collapse(mut p: Passage, mut f: Frame, t: f64, scene: u32) {
+    if p.origin < 0.0 {
+        p.origin = p.position
+        p.last_force = p.force
+        p.last_bearing = p.bearing
+    }
+    p.bearing = p.last_bearing * (1.0 - smooth(0.0, 0.79, t))
+    p.activity = 1.0
+    let ms = t * 1000.0
+    let c = cues(scene)
+    f = Frame { seal: smooth(c.contact - 35.0, c.entry, ms) }
+    if scene == RUSH { rush(mut p, mut f, t) }
+    else if scene == SLIDE { slide(mut p, mut f, t) }
+    else { sink(mut p, mut f, t) }
+
+    // Continue along the axis of the throat after crossing the lip.
+    let distance = if scene == RUSH { p.position } else { f.height + 0.31 * f.breach }
+    f.age = (ms - c.contact) / 1000.0
+    f.pull = smooth(c.pull, c.pull + 365.0, ms)
+    let drift = smooth(0.0, 1.65, f.age)
+    let depth = 0.89 * smooth(0.04, 0.65, f.age) + 0.47 * drift + 1.22 * f.pull
+    f.advance = smooth(0.02, 0.43, f.age) * (depth + distance)
+    f.close = smooth(c.pull - 175.0, c.pull + 430.0, ms)
+    let side = if scene == SLIDE { -1.0 } else { 1.0 }
+    f.roll += side * (0.097 * drift + 0.21 * f.pull - 0.095 * f.close)
+}
+
+// Shared clock for the scored run, gallery and crossing. The short fades
+// preserve each game's reduced-motion timing without a moving camera.
+@export("st_sequence")
+pub fn sequence(mut out: [f64], scene: u32, ms: f64, reduced: u32, walking: u32) {
+    let c = cues(scene)
+    let end = if reduced == 0 { c.end } else if walking != 0 { 1140.0 } else { 380.0 }
+    let fade = clamp(ms / 370.0, 0.0, 1.0)
+    out[0] = if reduced == 0 { darkness(scene, ms) } else if walking != 0 { std.f64.pow(fade, 1.6) } else { fade }
+    out[1] = clamp(1.0 - ms / 250.0, 0.0, 1.0)
+    out[2] = if reduced == 0 && ms < c.black { 1.0 } else { 0.0 }
+    out[3] = if ms >= end { 1.0 } else { 0.0 }
+}
+
+@export("st_sound_times")
+pub fn sound_times(mut out: [f64], scene: u32) {
+    let c = cues(scene)
+    let hit = c.contact / 1000.0
+    let shut = c.entry / 1000.0
+    let draw = c.pull / 1000.0
+    out[0] = hit - 0.56
+    out[1] = hit - 0.50
+    out[2] = hit
+    out[3] = shut - 0.077
+    out[4] = shut + 0.048
+    out[5] = draw - 0.18
+    out[6] = draw + 0.091
+    out[7] = draw + 0.465
+    out[8] = draw + 1.09
+    out[9] = hit + 0.023
+    out[10] = hit + 0.014
+    out[11] = shut - 0.062
+    out[12] = shut
+    out[13] = draw - 0.16
+    out[14] = draw + 0.073
+    out[15] = draw + 0.13
+    out[16] = draw + 0.16
+    out[17] = 0.29 / (shut - hit)
+    out[18] = 0.96 / (draw - shut)
+    out[19] = if scene == RUSH { 0.46 } else if scene == SLIDE { 0.41 } else { 0.37 }
+    out[20] = if scene == SLIDE { -1.0 } else { 1.0 }
+}

@@ -1,0 +1,162 @@
+namespace sandtype
+
+// Four values per layer: filter frequency, gain, playback speed, balance.
+// Layers 0-1 are wind, 2-3 the ridge, 4-5 the sustained resonance.
+@export("st_mix")
+pub fn ambience(mut out: [f64], ms: f64, threat: f64, reaction_id: u32,
+                bearing: f64, world: u32, distance: f64) {
+    let t = ms / 1000.0
+    let wind = if world == 5 { 0.23 } else if world == 3 { 1.92 } else if world == 2 { 0.65 } else { 1.0 }
+    let color = if world == 2 { 1.5 } else if world == 3 { 0.74 } else { 1.0 }
+    let rumble = threat * (if reaction_id == LISTEN { 0.11 } else if reaction_id == WITHDRAW { 0.29 }
+        else if reaction_id == HUNT { 1.24 } else { 1.0 })
+    for i in 0..6 {
+        let k = 4 * i
+        let phase = i.to_f64()
+        if i < 2 {
+            let gust = 0.51 + 0.25 * std.f64.sin(t * 0.85 + phase) + 0.22 * std.f64.sin(t * 0.36 - 2.0 * phase)
+            out[k] = if i == 0 { 280.0 + gust * 233.0 } else { 520.0 + gust * 513.0 }
+            out[k + 1] = wind * (if i == 0 { 0.068 + 0.068 * gust } else { 0.026 + 0.05 * gust })
+        } else if i < 4 {
+            out[k] = if i == 2 { 135.0 + 1570.0 * threat * threat } else { 86.0 + 44.0 * threat }
+            out[k + 1] = rumble * (if i == 2 { 0.39 } else { 0.32 })
+            out[k + 2] = if i == 2 { 0.58 + 0.41 * rumble } else { 0.51 + 0.13 * rumble }
+            out[k + 3] = clamp(bearing * (if i == 2 { 2.8 } else { 1.3 }), -1.0, 1.0)
+        } else {
+            let breath = 0.58 + 0.27 * std.f64.sin(t * 0.47 + phase) + 0.15 * std.f64.cos(t * 0.73)
+            out[k] = (193.0 + breath * 264.0 + 553.0 * rumble) * color
+            out[k + 1] = 0.075 + breath * 0.081 + 0.14 * rumble
+        }
+    }
+    let near = 1.0 - smooth(2.5, 16.0, distance)
+    let stroke = 0.5 + 0.5 * std.f64.cos(drive(distance))
+    let piston = stroke * stroke * stroke
+    out[9] *= 0.85 + 0.47 * piston
+    out[13] *= 0.89 + 0.58 * piston
+    out[24] = rumble
+    out[25] = rumble * (0.047 + 0.13 * near) * (0.68 + 0.74 * piston)
+    out[26] = 31.0 + 10.0 * near + 7.0 * piston + 2.1 * std.f64.sin(t * 1.32)
+    out[27] = clamp(bearing * 1.35, -0.86, 0.86)
+}
+
+// Per audio context. All persistent filter and oscillator state lives here.
+// No allocation or callbacks in the audio render loop.
+@repr(C)
+pub struct Resonator {
+    rng: Scatter = Scatter { seed: 1761 }
+    phase: f64 = 0.0, overtone: f64 = 0.0
+    low: f64 = 0.0, high: f64 = 0.0, wobble: f64 = 0.0
+    gain: f64 = 0.0, pitch: f64 = 37.0
+    chest: f64 = 0.0, chest_v: f64 = 0.0
+    throat: f64 = 0.0, throat_v: f64 = 0.0
+}
+
+@export("st_synth_size")
+pub fn synth_size() -> u32 { std.mem.size_of<Resonator>().to_u32() }
+
+@export("st_synth_start")
+pub fn synth_start(mut s: Resonator) { s = Resonator {} }
+
+// The sample clock is absolute relative to the start of the attack. A late
+// worklet starts inside the right envelope instead of replaying the impact.
+@export("st_synth")
+pub fn synth(mut s: Resonator, mut samples: [f32], rate: f64, gain: f64,
+             pitch: f64, scene: u32, start_ms: f64) {
+    let dt = 1.0 / rate
+    let tau = 6.283185307179586
+    let c = cues(scene)
+    let voice = if scene == RUSH { 1.07 } else if scene == SLIDE { 0.94 } else { 0.86 }
+    let slew = 1.0 - std.f64.exp(-dt * 22.0)
+    let fast = 1.0 - std.f64.exp(-dt * 1190.0)
+    let slow = 1.0 - std.f64.exp(-dt * 196.0)
+    let index = 0.0
+    for sample_out in mut samples {
+        let t = start_ms + index * 1000.0 * dt
+        index += 1.0
+        s.gain += (gain - s.gain) * slew
+        s.pitch += (pitch - s.pitch) * slew
+        let level = s.gain
+        let hz = s.pitch
+        let grit = 1.0
+        let cavity = 2.96 * hz
+        let air = 0.35
+        let squeeze = 0.0
+        if scene < 3 {
+            // A complete half-second vacuum before the strike. The seal
+            // and the lower, slower contraction are separate pressure waves.
+            let lead = smooth(0.0, c.contact - 620.0, t)
+            let gate = 1.0 - smooth(c.contact - 560.0, c.contact - 500.0, t)
+            let hit = bump(t - c.contact, 11.0, 375.0)
+            let shut = bump(t - c.entry, 52.0, 640.0)
+            let pull = bump(t - c.pull + 152.0, 236.0, 1080.0)
+            let inside = smooth(c.contact, c.entry, t) * (1.0 - smooth(c.pull + 320.0, c.end - 90.0, t))
+            let contraction = bump(t - c.pull - 91.0, 38.0, 480.0)
+            let gasp = bump(t - c.pull + 229.0, 174.0, 376.0)
+            let strain = if scene == RUSH { 0.035 * bump(t, 730.0, 1190.0) }
+                else if scene == SLIDE { 0.067 * bump(t - 810.0, 320.0, 870.0) }
+                else { 0.062 * bump(t - 180.0, 470.0, 990.0) }
+            level = (mix(s.gain, 0.136, lead) + strain) * gate
+                + 0.229 * hit + 0.156 * shut + 0.18 * pull + 0.067 * inside + 0.055 * contraction
+            // The first resonant band falls as the entrance closes. A
+            // short intake lifts the upper band before the second plunge.
+            air = 0.47 + 0.31 * hit + 0.57 * gasp + 0.23 * shut
+            squeeze = shut + contraction
+            cavity = voice * (158.0 + 141.0 * hit - 62.0 * inside + 86.0 * gasp - 31.0 * contraction)
+            hz = voice * (41.0 + 14.0 * lead * gate + 34.0 * hit + 6.0 * shut - 11.0 * pull - 5.0 * inside)
+            grit = 1.0 + 1.2 * hit - 0.68 * inside
+        }
+        let noise = 2.0 * sample(mut s.rng) - 1.0
+        s.high += fast * (noise - s.high)
+        s.low += slow * (noise - s.low)
+        s.wobble += dt * 23.0 * (noise - s.wobble)
+        s.phase += tau * dt * hz * (1.0 + 1.7 * s.wobble)
+        s.overtone += tau * dt * hz * (2.043 - 0.83 * s.wobble)
+        if s.phase > tau { s.phase -= tau }
+        if s.overtone > tau { s.overtone -= tau }
+        let body = 0.62 * std.f64.sin(s.phase) + 0.29 * std.f64.sin(s.overtone + 2.0 * s.low)
+        // Two damped resonators driven by turbulent airflow. Their bands
+        // move independently of the fundamental and retain phase across blocks.
+        let friction = s.high - s.low
+        let k = tau * dt * cavity
+        s.chest_v += k * (friction - s.chest - 0.26 * s.chest_v)
+        s.chest += k * s.chest_v
+        let upper = min(0.65, k * (2.12 + 0.53 * squeeze + s.wobble))
+        s.throat_v += upper * (friction - s.throat - 0.33 * s.throat_v)
+        s.throat += upper * s.throat_v
+        let breath = 3.4 * s.chest_v + (1.16 + 0.95 * squeeze) * s.throat_v
+        let tone = body + 1.42 * grit * friction + breath * air
+        sample_out = (level * tone / (1.0 + 0.08 * tone * tone)).to_f32()
+    }
+}
+
+// Short, seeded takes, synthesized once on unlock. Sparse impacts excite
+// the high grains, while displaced air carries the weight of the heel.
+@export("st_foley")
+pub fn foley(mut pcm: [f32], seed: u32, scrape: u32) {
+    let rng = Scatter { seed: seed.to_u64() }
+    let duration = if scrape != 0 { 0.31 } else { 0.165 }
+    let phase = 0.0f64
+    let slow = 0.0f64
+    let grit = 0.0f64
+    let crackle = 0.0f64
+    let velocity = 0.0f64
+    let clock = 0.0f64
+    let pitch = 66.0 + 17.0 * sample(mut rng)
+    for value in mut pcm {
+        let t = clock / 24000.0
+        clock += 1.0
+        let heel = bump(t, 0.009, 0.108)
+        let toe = bump(t - 0.047, 0.018, duration - 0.047)
+        let slide = bump(t, 0.028, duration)
+        let noise = 2.0 * sample(mut rng) - 1.0
+        let burst = if sample(mut rng) < 0.041 + 0.12 * slide { noise } else { 0.0 }
+        slow += 0.083 * (noise - slow)
+        grit += 0.34 * (noise - grit)
+        velocity += 0.57 * (burst - crackle - 0.55 * velocity)
+        crackle += 0.57 * velocity
+        phase += 6.283185307179586 / 24000.0 * (pitch + 57.0 * (1.0 - smooth(0.0, 0.068, t)))
+        let weight = (0.26 * heel + 0.11 * toe) * (std.f64.sin(phase) + 1.46 * slow)
+        let sand = (0.54 * slide + 0.23 * toe) * (0.48 * (grit - slow) + 0.49 * velocity)
+        value = clamp(weight + sand, -0.95, 0.95).to_f32()
+    }
+}

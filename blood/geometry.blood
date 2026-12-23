@@ -1,0 +1,119 @@
+namespace sandtype
+
+// Static mesh streams. Only UVs are needed for a grid: its vertex shader
+// evaluates the actual surface at the current time and camera position.
+@export("st_grid_uv")
+pub fn grid_uv(mut uv: [f32], width: u32, height: u32, dune: u32) {
+    let w = width.to_u64()
+    let h = height.to_u64()
+    for row in 0..=h {
+        let v = (1.0 - row.to_f64() / h.to_f64()).to_f32().to_f64()
+        let y = if dune == 0 { v } else { v - 0.117 * std.f64.sin(3.141592653589793 * v) }
+        for col in 0..=w {
+            let i = 2 * (row * (w + 1) + col)
+            uv[i] = (col.to_f64() / w.to_f64()).to_f32()
+            uv[i + 1] = y.to_f32()
+        }
+    }
+}
+
+@export("st_grid_indices")
+pub fn grid_indices(mut indices: [u32], width: u32, height: u32) {
+    let w = width.to_u64()
+    for y in 0..height.to_u64() {
+        for x in 0..w {
+            let i = 6 * (y * w + x)
+            let a = (y * (w + 1) + x).to_u32()
+            let b = a + width + 1
+            indices[i] = a
+            indices[i + 1] = b
+            indices[i + 2] = a + 1
+            indices[i + 3] = b
+            indices[i + 4] = b + 1
+            indices[i + 5] = a + 1
+        }
+    }
+}
+
+// Keep the same deterministic scatter across GPU uploads and context restores.
+@repr(C) @derive(Copy)
+pub struct Scatter { seed: u64 }
+
+priv fn sample(mut rng: Scatter) -> f64 {
+    rng.seed = (1664525 * rng.seed + 1013904223) % 4294967296
+    rng.seed.to_f64() / 4294967296.0
+}
+
+@export("st_noise")
+pub fn noise_tile(mut rng: Scatter, mut pixels: [u8], seed: u32, levels: u32) {
+    rng.seed = seed.to_u64()
+    for pixel in mut pixels {
+        pixel = (sample(mut rng) * levels.to_f64()).to_u8()
+    }
+}
+
+// Four flexible sections from the anchored base to a tapered tip. The
+// signed longitudinal coordinate selects the edge of the bristle ribbon.
+priv const FIBER: u64 = 84
+
+@export("st_tooth_stream_size")
+pub fn tooth_stream_size() -> u32 { (2450 * FIBER).to_u32() }
+
+@export("st_teeth")
+pub fn teeth(mut rng: Scatter, mut out: [f32]) {
+    let profile: [f32; 21] = [
+        -0.001, 0.001, -0.24, -0.24, 0.001, 0.24,
+        -0.24, 0.24, -0.49, -0.49, 0.24, 0.49,
+        -0.49, 0.49, -0.76, -0.76, 0.49, 0.76,
+        -0.76, 0.76, 1.0
+    ]
+    for i in 0..(out.len() / FIBER) {
+        let angle = sample(mut rng) * 6.283185307179586
+        let root = 0.052 + 0.632 * std.f64.pow(sample(mut rng), 1.72)
+        let ridge = 0.5 + 0.5 * std.f64.cos(80.0 * root + 0.64 * std.f64.sin(5.0 * angle))
+        let length = (0.127 + 0.39 * std.f64.pow(sample(mut rng), 1.34)) * (0.76 + 0.34 * ridge) * (1.0 - root)
+        for j in 0..21 {
+            let k = i * FIBER + j * 4
+            out[k] = angle.to_f32()
+            out[k + 1] = root.to_f32()
+            out[k + 2] = length.to_f32()
+            out[k + 3] = profile[j]
+        }
+    }
+}
+
+@export("st_dust")
+pub fn dust(mut rng: Scatter, mut out: [f32]) {
+    for i in 0..(out.len() / 3) {
+        out[3 * i] = (i.to_f64() * 2.4).to_f32()
+        out[3 * i + 1] = (0.07 + 0.5 * sample(mut rng)).to_f32()
+        out[3 * i + 2] = (0.41 + 2.63 * sample(mut rng)).to_f32()
+    }
+}
+
+priv fn scatter(mut rng: Scatter, mut out: [f32], mut cursor: u64, count: u64, emitter: f32) {
+    for _ in 0..count {
+        out[cursor] = sample(mut rng).to_f32()
+        out[cursor + 1] = sample(mut rng).to_f32()
+        out[cursor + 2] = sample(mut rng).to_f32()
+        out[cursor + 3] = emitter
+        cursor += 4
+    }
+}
+
+@export("st_grain_count")
+pub fn grain_count(capacity: u32) -> u32 { 18020 + 360 * capacity }
+
+@export("st_grains")
+pub fn grains(mut rng: Scatter, mut out: [f32], capacity: u32) {
+    let cursor = 0u64
+    // Crest, wake, lower jaw, wind, storm, then one emitter per footprint.
+    scatter(mut rng, mut out, mut cursor, 1420, -2.0)
+    scatter(mut rng, mut out, mut cursor, 5800, -1.0)
+    scatter(mut rng, mut out, mut cursor, 4200, -3.0)
+    scatter(mut rng, mut out, mut cursor, 2400, -4.0)
+    scatter(mut rng, mut out, mut cursor, 4200, -5.0)
+    for i in 0..capacity.to_u64() {
+        scatter(mut rng, mut out, mut cursor, 360, i.to_f32())
+    }
+}

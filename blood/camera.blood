@@ -1,0 +1,34 @@
+namespace sandtype
+
+@repr(C) @derive(Copy)
+pub struct Camera {
+    sine: f64, cosine: f64, eye: f64, horizon: f64
+    roll: f64, tremor: f64, lean: f64, lift: f64
+}
+
+// Combine the attack path with the live camera. Fade out head motion as
+// the attack takes over so the feet and the ground stay in the same frame.
+@export("st_camera")
+pub fn camera(mut view: Camera, pitch: f64, height: f64, skyline: f64, down: f64,
+              roll: f64, danger: f64, activity: f64, moving: u32, walking: u32,
+              now_ms: f64, age_ms: f64, side: f64) {
+    let sway = if moving == 0 { 0.0 } else { 1.0 - down }
+    let tremor = smooth(0.41, 0.94, danger) * activity * sway
+    let lean = 0.0
+    let step = 0.0
+    let shake = 0.0
+    if walking != 0 && moving != 0 {
+        tremor = max(0.0, danger - 0.37) * activity * sway
+        let breath = std.f64.sin(now_ms * 0.00195)
+        let t = clamp(age_ms / 440.0, 0.0, 1.0)
+        let swing = std.f64.sin(3.141592653589793 * t)
+        lean = (0.048 * side * swing + 0.005 * breath) * sway
+        step = (0.029 * std.f64.sin(t * 6.283185307179586) * swing - 0.022 * swing + 0.003 * breath) * sway
+        shake = tremor * (0.006 * std.f64.sin(now_ms * 0.047) + 0.003 * std.f64.sin(now_ms * 0.112))
+    }
+    view = Camera {
+        sine: std.f64.sin(pitch), cosine: std.f64.cos(pitch), eye: height + step,
+        horizon: mix(skyline, 0.5, down) + shake + step * 0.31,
+        roll: roll + lean * 0.28 + shake, tremor, lean, lift: step
+    }
+}

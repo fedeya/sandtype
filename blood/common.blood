@@ -1,0 +1,22 @@
+namespace sandtype
+
+priv const CALM: u32 = 0
+priv const PROBE: u32 = 1
+priv const HUNT: u32 = 2
+priv const LISTEN: u32 = 3
+priv const WITHDRAW: u32 = 4
+priv const SUMMON: u32 = 5
+
+priv fn min(x: f64, y: f64) -> f64 { if x < y { x } else { y } }
+priv fn max(x: f64, y: f64) -> f64 { if x > y { x } else { y } }
+priv fn clamp(x: f64, a: f64, b: f64) -> f64 { min(b, max(x, a)) }
+priv fn mix(a: f64, b: f64, f: f64) -> f64 { a + (b - a) * f }
+priv fn smooth(a: f64, b: f64, x: f64) -> f64 {
+    let u = clamp((x - a) / (b - a), 0.0, 1.0)
+    u * u * (3.0 - 2.0 * u)
+}
+
+priv fn bump(t: f64, rise: f64, tail: f64) -> f64 {
+    if t <= 0.0 || t >= tail { return 0.0 }
+    smooth(0.0, rise, t) * (1.0 - smooth(rise, tail, t))
+}

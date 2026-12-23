@@ -1,0 +1,5 @@
+Package {
+    name: "sandtype"
+    version: "0.3.0"
+    ffi: Ffi { symbols: ["st_*"] }
+}
