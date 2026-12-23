@@ -1,0 +1,7 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "installCommand": "npm ci --include=dev",
+  "buildCommand": "npm run build:web && mkdir -p public && cp -R --parents index.html src/sandtype.css dist/sandtype.js assets/logo.svg assets/fonts Sandwalk.html public/",
+  "outputDirectory": "public"
+}
