@@ -2,21 +2,43 @@ const test = require('node:test')
 const assert = require('node:assert/strict')
 const bridge = require('../src/blood.cjs')
 const SandRun = require('../src/game.js')
+const codeWords = require('../assets/blood-words.json')
 
-test('Blood Mode keeps its opening words and provides enough text for a full round', async () => {
-  const {codeWords,placeBald} = await import('../src/blood-mode.mjs')
-  assert.equal(new Set(codeWords).size, codeWords.length)
-  assert.ok(codeWords.every(w => /^[a-z]+$/.test(w)))
-  for (const first of [true, false]) {
-    const round = SandRun.words(codeWords, first, 110).slice(0, codeWords.length)
-    placeBald(round)
-    assert.ok(round.join(' ').slice(0,30).includes('bald'))
-    assert.deepEqual(new Set(round), new Set(codeWords))
-    if (first) assert.equal(round.slice(0,5).join(' '), 'blood anomaly dax bald opencode')
-    const run = new SandRun('call', 60)
-    const words = round.join(' ')
-    for (let i=0;i<run.goal;i++) run.press(i*SandRun.BEAT, words[i], words[i])
-    assert.equal(run.outcome, 'win')
+test('Blood Mode has a distinct programming vocabulary for each language', async () => {
+  const {languages} = await import('../src/languages.mjs')
+  assert.deepEqual(Object.keys(codeWords), languages)
+  const samples = {
+    en: ['compiler', 'memory', 'safe', 'signal'],
+    es: ['compilador', 'memoria', 'segura', 'señal'],
+    pt: ['compilador', 'memória', 'segura', 'sinal']
+  }
+  for (const lang of languages) {
+    const pool = codeWords[lang]
+    assert.equal(pool.length, 156)
+    assert.equal(new Set(pool).size, pool.length)
+    for (const word of pool) {
+      assert.match(word, /^\p{Ll}+$/u)
+      assert.equal(word, word.normalize('NFC'))
+    }
+    for (const word of samples[lang]) assert.ok(pool.includes(word), word)
+  }
+})
+
+test('each Blood list keeps bald in reach and supports a full round after shuffling', async () => {
+  const {placeBald} = await import('../src/blood-mode.mjs')
+  const opening = {en:'anomaly', es:'sangre', pt:'sangue'}
+  for (const [lang, pool] of Object.entries(codeWords)) {
+    for (const first of [true, false]) {
+      const round = SandRun.words(pool, first, 110).slice(0, pool.length)
+      placeBald(round)
+      const words = round.join(' ')
+      assert.ok(words.slice(0,30).includes('bald'))
+      assert.deepEqual(new Set(round), new Set(pool))
+      if (first) assert.equal(round.slice(0,5).join(' '), 'blood ' + opening[lang] + ' dax bald opencode')
+      const run = new SandRun('call', 60)
+      for (let i=0;i<run.goal;i++) run.press(i*SandRun.BEAT, words[i].normalize('NFD'), words[i])
+      assert.equal(run.outcome, 'win')
+    }
   }
 })
 

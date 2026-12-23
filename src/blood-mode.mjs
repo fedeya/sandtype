@@ -1,23 +1,6 @@
 import { liquid } from './scene/transitions.mjs'
 import bridge from './blood.cjs'
 
-// Blood uses a single programming vocabulary for all UI languages.
-export const codeWords = `
-blood anomaly dax bald opencode compiler memory safe wasm effects ownership
-arena runtime thread stack heap type
-borrow check build scope value panic release zero unsafe source array pointer
-slice trait struct enum match result error test package module sandbox syntax
-compile run language async await future join spawn handle request prompt context
-token agent tool model code terminal shell commit branch merge review push pull
-clone debug lint format trace file buffer string input output loop break continue
-return integer float number bool stream network server client cache key version
-native binary target feature flag library vector map filter reduce sort bound
-limit index queue task state signal update event render frame shader pixel mesh
-noise random seed physics sample sound audio mix echo silence danger crash
-sand worm dune dust storm pulse rhythm escape count byte bit leak race mutex
-atomic lock free copy move data size null void assert fix patch ship deploy
-`.trim().split(/\s+/)
-
 // The shortest run ends after 30 steps. Keep the joke in reach even
 // when the rest of the round has been shuffled by the engine.
 export function placeBald(list) {

@@ -3,9 +3,10 @@ import flood from '../assets/audio/spill.wav'
 import drops from '../assets/audio/drops.wav'
 import abyss from '../assets/audio/abyss.wav'
 import thunder from '../assets/audio/thunder.wav'
-import { BloodPulse, Spill, codeWords, placeBald, Storm } from './blood-mode.mjs'
+import { BloodPulse, Spill, placeBald, Storm } from './blood-mode.mjs'
 import { languages, messages } from './languages.mjs'
 import vocabulary from '../assets/words.json'
+import codeWords from '../assets/blood-words.json'
 import { typingInput } from './input.mjs'
 
 (() => {
@@ -47,7 +48,11 @@ import { typingInput } from './input.mjs'
   let regularWorld = get('landscape', 'dawn')
   if (!SandWorld.landscapes.some(world => world.id === regularWorld)) regularWorld = 'dawn'
   let spill = null
-  const wordBank = () => blood ? 'blood' : language
+  function wordBank() {
+    if (!blood) return language
+    // Existing Blood records were all earned on the English list.
+    return language === 'en' ? 'blood' : 'blood-' + language
+  }
   let lastFrame = 0
   let attackStart, reducedAttack, death
   let example = null
@@ -67,7 +72,7 @@ import { typingInput } from './input.mjs'
 
   function prepareText() {
     const bank = wordBank()
-    const pool = blood ? codeWords : vocabulary[language]
+    const pool = (blood ? codeWords : vocabulary)[language]
     // One complete shuffle already covers the longest round.
     const list = SandRun.words(pool, !played.has(bank)).slice(0, pool.length)
     if (blood) placeBald(list)
@@ -169,7 +174,7 @@ import { typingInput } from './input.mjs'
       const data = button.dataset
       button.setAttribute('aria-pressed', data.mode === mode || Number(data.time) === duration || data.lang === language)
     }
-    typing.lang = $('#prompt').lang = blood ? 'en' : language
+    typing.lang = $('#prompt').lang = language
     prepareText()
     updateStats()
     draw(performance.now())

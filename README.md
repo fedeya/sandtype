@@ -35,7 +35,7 @@ English is the default. Personal bests stay on your device. The game respects yo
 
 ## Blood Mode
 
-Select **BLOOD** for a red eclipse, a programming vocabulary and a heartbeat that follows the worm. Both game modes work here, with separate records. Select **BLOOD** again to return to your previous landscape.
+Select **BLOOD** for a red eclipse, a programming vocabulary and a heartbeat that follows the worm. The globe switches the programming words between English, Spanish and Portuguese. Each language has its own Blood Mode records. Select **BLOOD** again to return to your previous landscape.
 
 [Listen to Blood Mode](media/blood-mode.mp3) · [Hear the three attacks](media/worm.wav)
 
