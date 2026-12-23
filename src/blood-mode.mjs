@@ -1,10 +1,12 @@
 import { liquid } from './scene/transitions.mjs'
 import bridge from './blood.cjs'
 
+const bald = new Set(['bald', 'pelado', 'careca'])
+
 // The shortest run ends after 30 steps. Keep the joke in reach even
 // when the rest of the round has been shuffled by the engine.
 export function placeBald(list) {
-  const index = list.indexOf('bald')
+  const index = list.findIndex(word => bald.has(word))
   if (index > 1 && list.slice(0,index+1).join(' ').length > 30) {
     list.splice(1,0,list.splice(index,1)[0])
   }

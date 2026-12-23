@@ -24,17 +24,19 @@ test('Blood Mode has a distinct programming vocabulary for each language', async
   }
 })
 
-test('each Blood list keeps bald in reach and supports a full round after shuffling', async () => {
+test('each Blood list keeps the localized joke in reach after shuffling', async () => {
   const {placeBald} = await import('../src/blood-mode.mjs')
   const opening = {en:'anomaly', es:'sangre', pt:'sangue'}
+  const bald = {en:'bald', es:'pelado', pt:'careca'}
   for (const [lang, pool] of Object.entries(codeWords)) {
+    assert.deepEqual(pool.filter(word => Object.values(bald).includes(word)), [bald[lang]])
     for (const first of [true, false]) {
       const round = SandRun.words(pool, first, 110).slice(0, pool.length)
       placeBald(round)
       const words = round.join(' ')
-      assert.ok(words.slice(0,30).includes('bald'))
+      assert.ok(words.slice(0,30).split(' ').includes(bald[lang]))
       assert.deepEqual(new Set(round), new Set(pool))
-      if (first) assert.equal(round.slice(0,5).join(' '), 'blood ' + opening[lang] + ' dax bald opencode')
+      if (first) assert.deepEqual(round.slice(0,5), ['blood', opening[lang], 'dax', bald[lang], 'opencode'])
       const run = new SandRun('call', 60)
       for (let i=0;i<run.goal;i++) run.press(i*SandRun.BEAT, words[i].normalize('NFD'), words[i])
       assert.equal(run.outcome, 'win')
