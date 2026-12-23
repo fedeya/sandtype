@@ -1,8 +1,8 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
-const {instantiate} = require('../blood.cjs')
+const {instantiate} = require('../src/blood.cjs')
 
-test('la arena desplazada forma un borde, se asienta y conserva volumen',()=>{
+test('displaced sand forms a rim, settles and preserves volume',()=>{
   const w=instantiate()
   const cells=64*40
   const bytes=cells*16*4
@@ -29,7 +29,7 @@ test('la arena desplazada forma un borde, se asienta y conserva volumen',()=>{
   assert.ok(frames.at(-1).raised>20 && frames.at(-1).hollow< -30)
 })
 
-test('las dos capas del polvo se regeneran idénticas al restaurar WebGL',()=>{
+test('restoring WebGL reproduces both dust layers',()=>{
   const w=instantiate(), bytes=64*32*64*2
   const ptr=w.blood_alloc(bytes,16)
   w.st_haze(ptr,bytes)
@@ -45,8 +45,8 @@ test('las dos capas del polvo se regeneran idénticas al restaurar WebGL',()=>{
   }
 })
 
-test('la boca se contrae al contacto y al segundo tirón de cada escena',async()=>{
-  const {deaths,Passage}=await import('../escena/movimiento.mjs')
+test('every attack contracts the mouth on contact and on the second pull',async()=>{
+  const {deaths,Passage}=await import('../src/scene/motion.mjs')
   const w=instantiate(),ptr=w.blood_alloc(128,16)
   const profile=new Float64Array(w.memory.buffer,ptr,16)
   for(const scene of deaths){
@@ -69,7 +69,7 @@ test('la boca se contrae al contacto y al segundo tirón de cada escena',async()
   }
 })
 
-test('el arrastre deja granos audibles después del paso corto y termina en silencio',()=>{
+test('a drag outlasts a short step and fades to silence',()=>{
   const w=instantiate(),ptr=w.blood_alloc(7680*4,16)
   const sample=new Float32Array(w.memory.buffer,ptr,7680)
   w.st_foley(ptr,sample.length,775,0)

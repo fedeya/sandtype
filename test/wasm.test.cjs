@@ -2,22 +2,22 @@ const test = require('node:test')
 const assert = require('node:assert/strict')
 const {readFileSync} = require('node:fs')
 const {join} = require('node:path')
-const SandRun = require('../motor.js')
-const {wasm} = require('../blood.cjs')
+const SandRun = require('../src/game.js')
+const {wasm} = require('../src/blood.cjs')
 
-test('los dos HTML contienen el mismo módulo autónomo que se prueba en Node', () => {
+test('both offline games embed the same standalone module tested by Node', () => {
   const bytes = readFileSync(join(__dirname, '../dist/sandtype.wasm'))
   const module = new WebAssembly.Module(bytes)
   assert.deepEqual(WebAssembly.Module.imports(module), [])
   assert.ok(wasm.memory instanceof WebAssembly.Memory)
   const encoded = bytes.toString('base64')
-  for (const file of ['dist/desierto.js', 'Sandtype.html', 'Sandwalk.html']) {
+  for (const file of ['dist/sandtype.js', 'Sandtype.html', 'Sandwalk.html']) {
     assert.ok(readFileSync(join(__dirname, '..', file), 'utf8').includes(encoded), file)
   }
 })
 
-test('las partidas y las cámaras comparten el módulo sin mezclar su estado', async () => {
-  const {Passage, footfall, DeathRotation} = await import('../escena/movimiento.mjs')
+test('games and cameras share a module with independent state', async () => {
+  const {Passage, footfall, DeathRotation} = await import('../src/scene/motion.mjs')
   const game = new SandRun('stealth', 30)
   const rhythm = new SandRun('call', 15)
   const trail = new Passage()
@@ -39,7 +39,7 @@ test('las partidas y las cámaras comparten el módulo sin mezclar su estado', a
   assert.equal(game.accuracy,50)
 })
 
-test('la semilla permite reproducir cuatro tandas sin repetir palabras dentro de cada una', () => {
+test('a seed reproduces four batches of unique words', () => {
   const pool=Array.from({length:97},(_,i)=>String(i))
   for(const first of [true,false]){
     const list=SandRun.words(pool,first,181)
@@ -54,7 +54,7 @@ test('la semilla permite reproducir cuatro tandas sin repetir palabras dentro de
   }
 })
 
-test('el pulso se programa una sola vez y se sincroniza con el cursor', () => {
+test('each beat is scheduled once and matches the cursor', () => {
   const r=new SandRun('call',30)
   r.tick(350)
   assert.ok(Math.abs(r.pulse-(1-50/105))<1e-10)
@@ -64,8 +64,8 @@ test('el pulso se programa una sola vez y se sincroniza con el cursor', () => {
   assert.deepEqual(SandRun.click(1600,next.next),{next:5,delay:0,accent:true})
 })
 
-test('una carga de arena se puede repetir sin invalidar la memoria de la partida', () => {
-  const {instantiate, result} = require('../blood.cjs')
+test('reloading sand preserves game memory', () => {
+  const {instantiate, result} = require('../src/blood.cjs')
   const w = instantiate()
   const rng = w.blood_alloc(16, 16)
   const capacity = 12
@@ -92,8 +92,8 @@ test('una carga de arena se puede repetir sin invalidar la memoria de la partida
   assert.ok(result.length > 0)
 })
 
-test('la cámara alterna de lado y respeta la reducción de movimiento', () => {
-  const {output, result} = require('../blood.cjs')
+test('the camera alternates sides and respects reduced motion', () => {
+  const {output, result} = require('../src/blood.cjs')
   function view(side, motion) {
     wasm.st_camera(output, 0, 1, 0.4, 0, 0, 1, 1, motion, 1, 0, 220, side)
     return Array.from(result.subarray(0, 8))

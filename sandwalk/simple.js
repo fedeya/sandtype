@@ -1,5 +1,5 @@
-import lunar from '../assets/lroc_color_poles_1k.jpg'
-import { GOAL } from './travesia.mjs'
+import lunar from '../assets/textures/lroc_color_poles_1k.jpg'
+import { GOAL } from './crossing.mjs'
 
 // A separate, low-cost landscape for browsers without WebGL 2.
 export function flat(canvas){

@@ -4,9 +4,9 @@
   "version": "0.2.0",
   "scripts": {
     "build:wasm": "node scripts/blood.mjs",
-    "build:web": "node scripts/empaquetar.mjs && node sandwalk/build.mjs",
+    "build:web": "node scripts/bundle.mjs && node sandwalk/build.mjs",
     "build": "npm run build:wasm && npm run build:web",
-    "test": "node --test test/*.test.cjs sandwalk/travesia.test.mjs",
+    "test": "node --test test/*.test.cjs sandwalk/crossing.test.mjs",
     "test:blood": "node scripts/blood.mjs test"
   },
   "devDependencies": {

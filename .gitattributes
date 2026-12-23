@@ -1,0 +1,4 @@
+# Keep generated bundles out of language statistics and source diffs.
+/dist/** linguist-generated=true
+/Sandtype.html linguist-generated=true
+/Sandwalk.html linguist-generated=true

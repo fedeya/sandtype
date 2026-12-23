@@ -2,3 +2,6 @@ node_modules/
 .DS_Store
 
 blood/.blood/
+
+# Local recordings, early artwork and comparison mixes
+/archive/

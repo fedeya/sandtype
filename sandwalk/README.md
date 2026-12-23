@@ -1,20 +1,22 @@
 # Sandwalk
 
-Abrí [Sandwalk.html](../Sandwalk.html) para jugar sin conexión. Es un prototipo independiente de Sandtype. Comparte con Sandtype el [renderizador WebGL 2](../escena/webgl.js), el módulo de Blood compilado a WebAssembly, las dunas, las lunas, las grabaciones y la animación de Embestida. Las [fuentes de los sonidos y las texturas](../README.md) están en la documentación del proyecto.
+[Download Sandwalk](https://github.com/fedeya/sandtype/raw/refs/heads/main/Sandwalk.html) and open the file in a browser. Reach the light 24 meters away without waking the worm.
 
-Las reglas de movimiento, la detección de patrones y la proyección de pisadas están en [crossing.blood](../blood/crossing.blood). El ambiente usa el mismo [sintetizador de Blood](../blood/audio.blood) que Sandtype.
+Alternate **A** and **D**, use the left and right arrow keys, or tap opposite sides of the screen. Hold a key or touch to drag your foot and extend your stride. Using the same foot twice makes you slip.
 
-El refugio está a 24 metros. Alterná **A** y **D**, las flechas o los dos lados de la pantalla. Un toque da un paso. Mantenerlo arrastra el pie y alarga la zancada. El mismo pie dos veces patina. El gusano puede reconocer tanto un pulso constante como un par de intervalos repetidos. Si ves pasar una cresta de arena, quedate quieto hasta que se aleje.
+Vary the time between steps. The worm recognizes both steady beats and repeating pairs of intervals. Stand still when the ridge of sand crosses your path. Your fastest successful crossing is saved locally.
 
-**Esc** abre la ayuda o pausa la partida. **M** activa o desactiva el sonido. Al completar el cruce, el navegador guarda tu mejor tiempo si admite almacenamiento local.
+Press **Esc** for help before you start or to pause during a crossing. Press **M** to toggle sound.
 
-## Desarrollo
+## Development
 
-Desde la raíz, `npm run build` recompila el módulo de Blood y genera ambos juegos. Si ya tenés el binario actualizado y solo querés probar y empaquetar Sandwalk, ejecutá
+Sandwalk shares [Sandtype’s](../README.md) WebGL renderer, WebAssembly engine and [assets](../docs/credits.md). The [crossing simulation](../blood/crossing.blood) handles foot placement, timing and detection. The [refuge geometry](../blood/refuge.blood) supplies the rocks and beacon.
+
+From the repository root, run `npm ci` once. With the checked-in engine, these commands test the crossing and regenerate only `Sandwalk.html`.
 
 ```sh
-node --test sandwalk/travesia.test.mjs
+node --test sandwalk/crossing.test.mjs
 node sandwalk/build.mjs
 ```
 
-La compilación empaqueta los módulos y los recursos de la plantilla en un solo archivo. Solo escribe Sandwalk.html.
+After changing Blood code, run `npm run build` to recompile the engine and rebuild both games.

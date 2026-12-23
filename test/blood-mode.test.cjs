@@ -1,10 +1,10 @@
 const test = require('node:test')
 const assert = require('node:assert/strict')
-const bridge = require('../blood.cjs')
-const SandRun = require('../motor.js')
+const bridge = require('../src/blood.cjs')
+const SandRun = require('../src/game.js')
 
-test('el vocabulario de Blood mantiene la introducción y admite partidas completas', async () => {
-  const {codeWords,placeBald} = await import('../sangre.mjs')
+test('Blood Mode keeps its opening words and provides enough text for a full round', async () => {
+  const {codeWords,placeBald} = await import('../src/blood-mode.mjs')
   assert.equal(new Set(codeWords).size, codeWords.length)
   assert.ok(codeWords.every(w => /^[a-z]+$/.test(w)))
   for (const first of [true, false]) {
@@ -20,7 +20,7 @@ test('el vocabulario de Blood mantiene la introducción y admite partidas comple
   }
 })
 
-test('el latido tiene dos golpes separados y termina sin recorte', () => {
+test('the heartbeat has two distinct beats and decays without clipping', () => {
   const {engine,output,result} = bridge.state(0,3840)
   const samples = new Float32Array(result.buffer,output,7680)
   engine.st_heart_pcm(output, samples.length)
@@ -32,8 +32,8 @@ test('el latido tiene dos golpes separados y termina sin recorte', () => {
   assert.ok(samples.slice(-100).every(v=>v===0))
 })
 
-test('el pulso visual y el sonido comparten el reloj de juego y se reinician juntos', async () => {
-  const {BloodPulse} = await import('../sangre.mjs')
+test('the visual and audio pulses share the game clock and reset together', async () => {
+  const {BloodPulse} = await import('../src/blood-mode.mjs')
   const pulse = new BloodPulse()
   const beats = []
   const audio = {heartbeat:volume=>beats.push(volume)}
@@ -49,8 +49,8 @@ test('el pulso visual y el sonido comparten el reloj de juego y se reinician jun
   assert.equal(beats.length,4)
 })
 
-test('los rayos desaparecen, se renuevan y respetan el movimiento reducido', async () => {
-  const {Storm} = await import('../sangre.mjs')
+test('lightning fades, strikes again and respects reduced motion', async () => {
+  const {Storm} = await import('../src/blood-mode.mjs')
   const storm = new Storm()
   const desert = {params:{storm:{value:{set(...v){this.values=v}}},leader:{}},reduced:{matches:false}}
   const strikes = []

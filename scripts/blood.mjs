@@ -33,7 +33,7 @@ function linker() {
       return
     }
   }
-  throw new Error('Falta wasm-ld. Instalá lld o indicá la ruta con BLOOD_WASM_LD.')
+  throw new Error('Could not find wasm-ld. Install lld or set BLOOD_WASM_LD to the linker path.')
 }
 
 if (process.argv[2] === 'test') {
@@ -45,5 +45,5 @@ if (process.argv[2] === 'test') {
   mkdirSync(join(root, 'dist'), {recursive:true})
   run('build', 'sandtype', '--release', '--target', 'wasm32-unknown-unknown', '--emit', 'cdylib', '-o', output)
   const mod = new WebAssembly.Module(readFileSync(output))
-  if (WebAssembly.Module.imports(mod).length) throw new Error('El motor debe funcionar sin imports externos.')
+  if (WebAssembly.Module.imports(mod).length) throw new Error('The game engine must run without external imports.')
 }
